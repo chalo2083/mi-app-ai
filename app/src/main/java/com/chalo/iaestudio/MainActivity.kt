@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -70,18 +71,25 @@ fun IAEstudioScreen() {
     val prefs = remember { context.getSharedPreferences("ia_estudio_prefs", Context.MODE_PRIVATE) }
 
     var modo by remember { mutableStateOf("Imagen") } // "Imagen" o "Video"
+    var motorImagen by remember { mutableStateOf(prefs.getString("motor_imagen", "AI Horde") ?: "AI Horde") }
 
-    // Credenciales guardadas localmente en el teléfono
+    // Cloudflare
     var cfAccountId by remember { mutableStateOf(prefs.getString("cf_account_id", "") ?: "") }
     var cfApiToken by remember { mutableStateOf(prefs.getString("cf_api_token", "") ?: "") }
 
+    // AI Horde
+    var hordeApiKey by remember { mutableStateOf(prefs.getString("horde_api_key", "0000000000") ?: "0000000000") }
+    var hordeModel by remember { mutableStateOf(prefs.getString("horde_model", "Deliberate") ?: "Deliberate") }
+    var hordeAllowNsfw by remember { mutableStateOf(prefs.getBoolean("horde_allow_nsfw", true)) }
+
+    // Hugging Face (Video)
     var hfSpaceUrl by remember { mutableStateOf(prefs.getString("hf_space_url", "") ?: "") }
     var hfApiName by remember { mutableStateOf(prefs.getString("hf_api_name", "predict") ?: "predict") }
     var hfToken by remember { mutableStateOf(prefs.getString("hf_token", "") ?: "") }
 
     var prompt by remember { mutableStateOf("") }
     var cargando by remember { mutableStateOf(false) }
-    var estado by remember { mutableStateOf("Configura tus claves arriba y toca Generar.") }
+    var estado by remember { mutableStateOf("Elige el motor arriba y toca Generar.") }
 
     var bitmapResultado by remember { mutableStateOf<Bitmap?>(null) }
     var videoUrlResultado by remember { mutableStateOf<String?>(null) }
@@ -101,7 +109,7 @@ fun IAEstudioScreen() {
             color = MaterialTheme.colorScheme.onBackground
         )
         Text(
-            text = "Imagen gratis (Cloudflare) + Video gratis (Hugging Face Spaces).",
+            text = "Imagen gratis (Cloudflare o AI Horde) + Video gratis (Hugging Face).",
             fontSize = 13.sp,
             color = Color(0xFFB7B0C4)
         )
@@ -121,27 +129,87 @@ fun IAEstudioScreen() {
         }
 
         if (modo == "Imagen") {
-            OutlinedTextField(
-                value = cfAccountId,
-                onValueChange = {
-                    cfAccountId = it
-                    prefs.edit().putString("cf_account_id", it.trim()).apply()
-                },
-                label = { Text("Cloudflare Account ID") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = cfApiToken,
-                onValueChange = {
-                    cfApiToken = it
-                    prefs.edit().putString("cf_api_token", it.trim()).apply()
-                },
-                label = { Text("Cloudflare API Token (Workers AI)") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
+            // Selector de motor de imagen
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterChip(
+                    selected = motorImagen == "AI Horde",
+                    onClick = {
+                        motorImagen = "AI Horde"
+                        prefs.edit().putString("motor_imagen", motorImagen).apply()
+                    },
+                    label = { Text("AI Horde (Libre)") }
+                )
+                FilterChip(
+                    selected = motorImagen == "Cloudflare",
+                    onClick = {
+                        motorImagen = "Cloudflare"
+                        prefs.edit().putString("motor_imagen", motorImagen).apply()
+                    },
+                    label = { Text("Cloudflare (Rápido)") }
+                )
+            }
+
+            if (motorImagen == "Cloudflare") {
+                OutlinedTextField(
+                    value = cfAccountId,
+                    onValueChange = {
+                        cfAccountId = it
+                        prefs.edit().putString("cf_account_id", it.trim()).apply()
+                    },
+                    label = { Text("Cloudflare Account ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = cfApiToken,
+                    onValueChange = {
+                        cfApiToken = it
+                        prefs.edit().putString("cf_api_token", it.trim()).apply()
+                    },
+                    label = { Text("Cloudflare API Token (Workers AI)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                OutlinedTextField(
+                    value = hordeApiKey,
+                    onValueChange = {
+                        hordeApiKey = it
+                        prefs.edit().putString("horde_api_key", it.trim()).apply()
+                    },
+                    label = { Text("AI Horde API Key (0000000000 = anónima)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = hordeModel,
+                    onValueChange = {
+                        hordeModel = it
+                        prefs.edit().putString("horde_model", it.trim()).apply()
+                    },
+                    label = { Text("Modelo (ej: Deliberate)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Permitir contenido sin filtro (NSFW)",
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                    Switch(
+                        checked = hordeAllowNsfw,
+                        onCheckedChange = {
+                            hordeAllowNsfw = it
+                            prefs.edit().putBoolean("horde_allow_nsfw", it).apply()
+                        }
+                    )
+                }
+            }
         } else {
             OutlinedTextField(
                 value = hfSpaceUrl,
@@ -194,13 +262,24 @@ fun IAEstudioScreen() {
                 videoUrlResultado = null
                 if (modo == "Imagen") {
                     bitmapResultado = null
-                    estado = "Generando imagen en Cloudflare..."
                     scope.launch {
-                        val res = generarImagenCloudflare(
-                            accountId = cfAccountId.trim(),
-                            apiToken = cfApiToken.trim(),
-                            prompt = prompt.trim()
-                        )
+                        val res = if (motorImagen == "Cloudflare") {
+                            estado = "Generando imagen en Cloudflare..."
+                            generarImagenCloudflare(
+                                accountId = cfAccountId.trim(),
+                                apiToken = cfApiToken.trim(),
+                                prompt = prompt.trim()
+                            )
+                        } else {
+                            estado = "Enviando a la fila de AI Horde..."
+                            generarImagenAiHorde(
+                                apiKey = hordeApiKey.trim().ifBlank { "0000000000" },
+                                modelName = hordeModel.trim().ifBlank { "Deliberate" },
+                                allowNsfw = hordeAllowNsfw,
+                                prompt = prompt.trim(),
+                                onStatus = { msg -> estado = msg }
+                            )
+                        }
                         cargando = false
                         res.onSuccess { bmp ->
                             bitmapResultado = bmp
@@ -246,7 +325,6 @@ fun IAEstudioScreen() {
             }
         }
 
-        // Tarjeta de estado
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
@@ -259,7 +337,6 @@ fun IAEstudioScreen() {
             )
         }
 
-        // Vista previa de imagen
         bitmapResultado?.let { bmp ->
             Image(
                 bitmap = bmp.asImageBitmap(),
@@ -280,7 +357,6 @@ fun IAEstudioScreen() {
             }
         }
 
-        // Botón para abrir/reproducir el video generado
         videoUrlResultado?.let { url ->
             Button(
                 onClick = {
@@ -292,6 +368,121 @@ fun IAEstudioScreen() {
                 Text("Ver / Descargar Video")
             }
         }
+    }
+}
+
+private suspend fun generarImagenAiHorde(
+    apiKey: String,
+    modelName: String,
+    allowNsfw: Boolean,
+    prompt: String,
+    onStatus: (String) -> Unit
+): Result<Bitmap> = withContext(Dispatchers.IO) {
+    try {
+        val baseUrl = "https://aihorde.net/api/v2/generate"
+        val postConn = (URL("$baseUrl/async").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("apikey", apiKey)
+            setRequestProperty("Client-Agent", "IAEstudio:1.0:android")
+            connectTimeout = 30000
+            readTimeout = 30000
+            doOutput = true
+        }
+
+        val params = JSONObject().apply {
+            put("width", 512)
+            put("height", 512)
+            put("steps", 20)
+            put("n", 1)
+        }
+        val payload = JSONObject().apply {
+            put("prompt", prompt)
+            put("params", params)
+            put("nsfw", allowNsfw)
+            put("censor_nsfw", !allowNsfw)
+            put("models", JSONArray().put(modelName))
+        }
+
+        OutputStreamWriter(postConn.outputStream).use { it.write(payload.toString()) }
+        val postCode = postConn.responseCode
+        val postText = (if (postCode in 200..299) postConn.inputStream else postConn.errorStream)
+            .bufferedReader().use { it.readText() }
+        postConn.disconnect()
+
+        if (postCode !in 200..299) {
+            return@withContext Result.failure(RuntimeException("AI Horde HTTP $postCode: ${postText.take(250)}"))
+        }
+
+        val jobId = JSONObject(postText).optString("id", "")
+        if (jobId.isBlank()) {
+            return@withContext Result.failure(RuntimeException("AI Horde no devolvió ID de trabajo."))
+        }
+
+        // Esperar en fila (hasta ~3 minutos)
+        var listo = false
+        for (intento in 1..45) {
+            delay(4000)
+            val checkConn = (URL("$baseUrl/check/$jobId").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Client-Agent", "IAEstudio:1.0:android")
+                connectTimeout = 20000
+                readTimeout = 20000
+            }
+            val checkText = checkConn.inputStream.bufferedReader().use { it.readText() }
+            checkConn.disconnect()
+
+            val checkJson = JSONObject(checkText)
+            if (checkJson.optBoolean("faulted", false)) {
+                return@withContext Result.failure(RuntimeException("El trabajo falló en el trabajador de AI Horde."))
+            }
+            if (checkJson.optBoolean("done", false)) {
+                listo = true
+                break
+            }
+            val waitSec = checkJson.optInt("wait_time", 0)
+            val queuePos = checkJson.optInt("queue_position", 0)
+            withContext(Dispatchers.Main) {
+                onStatus("AI Horde trabajando... Fila: $queuePos | Espera aprox: ${waitSec}s")
+            }
+        }
+
+        if (!listo) {
+            return@withContext Result.failure(RuntimeException("Tiempo de espera agotado en la fila de AI Horde."))
+        }
+
+        // Descargar resultado
+        val statusConn = (URL("$baseUrl/status/$jobId").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Client-Agent", "IAEstudio:1.0:android")
+            connectTimeout = 20000
+            readTimeout = 30000
+        }
+        val statusText = statusConn.inputStream.bufferedReader().use { it.readText() }
+        statusConn.disconnect()
+
+        val generations = JSONObject(statusText).optJSONArray("generations")
+        if (generations == null || generations.length() == 0) {
+            return@withContext Result.failure(RuntimeException("AI Horde no devolvió imágenes."))
+        }
+        val imgValue = generations.getJSONObject(0).optString("img", "")
+        if (imgValue.isBlank()) {
+            return@withContext Result.failure(RuntimeException("Respuesta de imagen vacía."))
+        }
+
+        val bmp = if (imgValue.startsWith("http")) {
+            val imgConn = URL(imgValue).openConnection() as HttpURLConnection
+            val bytes = imgConn.inputStream.readBytes()
+            imgConn.disconnect()
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } else {
+            val bytes = Base64.decode(imgValue, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } ?: return@withContext Result.failure(RuntimeException("No se pudo decodificar la imagen de AI Horde."))
+
+        Result.success(bmp)
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 }
 
@@ -355,7 +546,6 @@ private suspend fun generarVideoGradio(
         return@withContext Result.failure(IllegalArgumentException("Ingresa la URL del Space (.hf.space)."))
     }
     try {
-        // Paso 1: POST para obtener event_id
         val postUrl = "$spaceUrl/call/$apiName"
         val postConn = (URL(postUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -383,7 +573,6 @@ private suspend fun generarVideoGradio(
             return@withContext Result.failure(RuntimeException("El Space no devolvió event_id."))
         }
 
-        // Paso 2: GET (SSE) para esperar el resultado
         val getUrl = "$spaceUrl/call/$apiName/$eventId"
         val getConn = (URL(getUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
